@@ -5,17 +5,23 @@ There are two ways to use Power BI. Pick one:
 | | Power BI website (Mac or Windows) | Power BI Desktop (Windows) |
 |---|---|---|
 | Data | One small table with the dashboard totals | All the cost rows |
-| Each month | Replace the table and retype the headlines | Run the tool and click **Refresh** |
+| Each month | Run the tool, then paste one query | Run the tool and click **Refresh** |
 | Status | Built with made-up data; numbers match the PDF | Steps not tested yet |
 
 ## Power BI website
 The report **PMO Executive Dashboard** uses the semantic model **PMO Costs**. It has the same two pages as the PDF.
 Amber means over budget or needs attention. Blue means normal.
 
-`output/powerbi/Paste into Power BI.txt` holds the totals for the model's one table, `PMO_Pivot_Data`. Each month, after running the tool:
-1. Replace the table's data with the new file. The model has no link to the file, so **it does not update by itself**.
-2. Update the headlines, chart titles and page footer. They are typed text and **do not change with the data**. Copy them from the new PDF.
-3. Compare the six numbers on page 1 with the PDF.
+Every number, headline, chart title and footer comes from the model's one table, `PMO_Pivot_Data`. Nothing in the report
+needs retyping. Each month, after running the tool:
+1. Open `output/powerbi/Power BI query.txt`. Select all and copy.
+2. In Power BI, open **My workspace > PMO Costs** and its model view. Switch **Viewing** to **Editing** at the top right.
+3. Click **Transform data** (on a narrow window it is under **Queries**).
+4. On the Home tab, open **Advanced editor**. Select everything in it, paste, then click **OK** and **Save**.
+5. Open the report and compare the six numbers on page 1 with the PDF.
+
+The model has no link to the file, so **it does not update until you do this**. The query holds the totals and the names
+of projects and vendors, so treat the file like the cost data itself.
 
 `output/powerbi/PMO dashboard data.xlsx` is a second small file with the totals, for building your own charts.
 

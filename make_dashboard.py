@@ -98,7 +98,57 @@ def decisions(a):
     return acts[:4]
 
 
-def power_bi_table(a):
+def headlines(a, note=""):
+    """Every headline, worked out from the data. The PDF and Power BI both use these."""
+    n_over, n, o, v = len(a["over"]), len(a["known"]), a["over"], a["vendors"]
+    pct = a["gap"] / a["budget"] if a["budget"] else 0
+    up = a["change"] is not None and a.get("change_pct") is not None
+    rising = up and a["change_pct"] >= 0.03
+    h = {}
+    if not n:
+        h["Page 1"] = f"{money(a['actual'])} spent to date; no project budgets are set yet"
+    elif a["gap"] > 0:
+        h["Page 1"] = f"The portfolio is heading {money(a['gap'])} ({pct:.0%}) over budget, driven by {count(n_over, 'project')}"
+    elif n_over:
+        h["Page 1"] = f"The portfolio is within budget overall, but {count(n_over, 'project')} will overspend"
+    else:
+        h["Page 1"] = ("The project is" if n == 1 else f"All {n} projects are") + " forecast to finish within budget"
+
+    h["Overruns"] = (f"{names(short(p, 22) for p in o['Project'].head(2))} {'has' if n_over == 1 else 'have'} the largest "
+                     f"overrun{'s' if n_over > 1 else ''}" if n_over else
+                     "No project is forecast over budget" if n else "No budgets to compare with yet")
+    h["Monthly limit"] = ("To finish on budget, monthly spend has to fall now" if (o["Months Left"] > 0).any() else
+                          "No spending cuts are needed to finish on budget" if n else "Spending limits need a budget first")
+    h["Monthly trend"] = ("Monthly spend" if not up else
+                          f"Monthly spend is up {a['change_pct']:.0%} in the last {RECENT} months" if rising else
+                          f"Monthly spend is down {-a['change_pct']:.0%} in the last {RECENT} months" if a["change_pct"] <= -0.03
+                          else "Monthly spend is steady")
+    h["What changed"] = "Cost by category" if not up else "No single category is pushing costs up"
+    if rising:
+        c = a["Category"]
+        h["What changed"] = f"{c.index[0]} " + ("explains almost all of the rise" if c.iloc[0] / a["change"] >= 0.85
+                                                else "is the largest part of the rise")
+
+    cut = (o["Monthly Average"] - o["needed"]).sum()
+    h["Page 2"] = ("Set project budgets to see where action is needed" if not n else
+                   "No project needs more budget this month" if not n_over else
+                   f"Decision needed: cut {money(cut)} a month from {count(n_over, 'project')}, or approve {money(o['over'].sum())} more"
+                   if (o["needed"] > 0).all() else
+                   f"Decision needed: {count(n_over, 'project')} will need {money(o['over'].sum())} more, or less scope")
+    h["Vendors"] = (f"{short(v.index[0], 22)} takes {v.iloc[0] / v.sum():.0%} of all spend" if big_vendor(v)
+                    else "No vendor dominates spend")
+    h["Outlook"] = (f"{count(n_over, 'project')} {'is' if n_over == 1 else 'are'} forecast to finish over budget" if n_over else
+                    "No project is forecast over budget" if n else "No project budgets are set yet")
+    h["Footer"] = f"PMO executive summary, costs to {a['monthly'].index[-1]:%B %Y}." + note
+    return h
+
+
+def big_vendor(v):
+    """True when the largest vendor takes at least 5% of spend and twice an equal share."""
+    return bool(len(v)) and v.sum() > 0 and v.iloc[0] / v.sum() >= max(2 / len(v), 0.05)
+
+
+def power_bi_table(a, note=""):
     """One small table to paste into the Power BI website. Each row fills only the columns of one chart, so simple
     sums give the dashboard numbers. Amber and blue bars are separate columns."""
     rows, rising = [], a["change"] is not None and (a.get("change_pct") or 0) >= 0.03
@@ -121,20 +171,34 @@ def power_bi_table(a):
         for i, (c, v) in enumerate(a["Category"].items()):
             rows.append({"Category": c, "Main Rise" if rising and i == 0 else "Other Change": v})
     v = a["vendors"]
-    big = len(v) and v.sum() > 0 and v.iloc[0] / v.sum() >= max(2 / len(v), 0.05)
+    big = big_vendor(v)
     for i, (n, x) in enumerate(v.head(10).items()):
         rows.append({"Vendor": n, "Top Vendor" if big and i == 0 else "Other Vendors": x})
     for i, (head, why) in enumerate(decisions(a), 1):
         rows.append({"Decision No": i, "Decision": head, "Why": why})
+    rows += [{"Headline For": k, "Headline": t} for k, t in headlines(a, note).items()]
     rows[0]["Awaiting Review"] = a["review"]
     cols = ["Project", "Budget", "Actual to Date", "Forecast", "Variance", "Over Budget", "Under Budget", "Projects Over",
             "End Date", "Awaiting Review", "Spend Now", "Spend Limit", "Month", "Month No", "Earlier Months",
             "Latest Months", "Category", "Main Rise", "Other Change", "Vendor", "Top Vendor", "Other Vendors",
-            "Decision No", "Decision", "Why"]
+            "Decision No", "Decision", "Why", "Headline For", "Headline"]
     t = pd.DataFrame(rows).reindex(columns=cols)
     for c in t.select_dtypes("number"):
         t[c] = t[c].round().astype("Int64")
     return t
+
+
+def power_bi_query(t):
+    """The same table as a Power Query script. Pasting it into the Advanced editor replaces last month's data."""
+    clean = lambda x: "" if pd.isna(x) else " ".join(str(x).replace("|", "/").replace("~", "-").split())
+    lines = ["|".join(t.columns)] + ["|".join(clean(x) for x in r) for r in t.astype(object).itertuples(index=False)]
+    data = "~".join(lines).replace("#(", "#(#)(").replace('"', '""')
+    words = {"Project", "End Date", "Month", "Category", "Vendor", "Decision", "Why", "Headline For", "Headline"}
+    cols = lambda text: "{" + ", ".join(f'"{c}"' for c in t.columns if (c in words) == text) + "}"
+    return (f'let Source = Table.PromoteHeaders(Table.FromRows(List.Transform(Text.Split("{data}", "~"), each Text.Split(_, "|")))), '
+            f'Typed = Table.TransformColumns(Source, List.Transform({cols(False)}, each {{_, (x) => if x = "" then null else '
+            f'Number.From(x), type nullable number}}) & List.Transform({cols(True)}, each {{_, (x) => if x = "" then null else x, '
+            f'type nullable text}})) in Typed')
 
 
 # ---------- drawing ----------
@@ -189,16 +253,8 @@ def message(ax, words):
 def page_one(a, source):
     n_over, n = len(a["over"]), len(a["known"])
     pct = a["gap"] / a["budget"] if a["budget"] else 0
-    if not n:
-        title = f"{money(a['actual'])} spent to date; no project budgets are set yet"
-    elif a["gap"] > 0:
-        title = f"The portfolio is heading {money(a['gap'])} ({pct:.0%}) over budget, driven by {count(n_over, 'project')}"
-    elif n_over:
-        title = f"The portfolio is within budget overall, but {count(n_over, 'project')} will overspend"
-    else:
-        title = "The project is" if n == 1 else f"All {n} projects are"
-        title += " forecast to finish within budget"
-    fig = new_page(title, f"PMO executive summary · costs to {a['monthly'].index[-1]:%B %Y}", source, 1)
+    head = headlines(a)
+    fig = new_page(head["Page 1"], f"PMO executive summary · costs to {a['monthly'].index[-1]:%B %Y}", source, 1)
 
     kpis = [("Total Budget", money(a["budget"]), False), ("Actual to Date", money(a["actual"]), False),
             ("Forecast at Completion", money(a["forecast"]), False),
@@ -215,10 +271,7 @@ def page_one(a, source):
     W, H, X2, Y1, Y2 = 0.478, 0.368, 0.504, 0.415, 0.037
     # 1 variance
     d = a["known"].sort_values("over", ascending=False).head(10)
-    top = d[d["over"] > 0]
-    t = (f"{names(short(p, 22) for p in top['Project'].head(2))} {'has' if len(top) == 1 else 'have'} the largest overrun{'s' if len(top) > 1 else ''}"
-         if len(top) else "No project is forecast over budget" if len(d) else "No budgets to compare with yet")
-    card(fig, 0.018, Y1, W, H, t, "Forecast at completion against budget. Amber = over budget")
+    card(fig, 0.018, Y1, W, H, head["Overruns"], "Forecast at completion against budget. Amber = over budget")
     ax = axes(fig, 0.150, Y1 + 0.015, 0.335, H - 0.100)
     if len(d):
         hbars(ax, d["Project"], d["over"].tolist(),
@@ -228,8 +281,7 @@ def page_one(a, source):
 
     # 2 required monthly spend
     o = a["over"][a["over"]["Months Left"] > 0].head(5)
-    card(fig, X2, Y1, W, H, "To finish on budget, monthly spend has to fall now" if len(o) else
-         "No spending cuts are needed to finish on budget" if n else "Spending limits need a budget first",
+    card(fig, X2, Y1, W, H, head["Monthly limit"],
          "Average monthly spend: latest 3 months (amber) against the most that still fits the budget (blue)")
     ax = axes(fig, X2 + 0.132, Y1 + 0.015, 0.335, H - 0.100)
     if len(o):
@@ -249,10 +301,7 @@ def page_one(a, source):
     # 3 monthly trend
     m, up = a["monthly"].tail(18), a["change"] is not None and a.get("change_pct") is not None
     rising = up and a["change_pct"] >= 0.03
-    t = ("Monthly spend" if not up else f"Monthly spend is up {a['change_pct']:.0%} in the last {RECENT} months" if rising
-         else f"Monthly spend is down {-a['change_pct']:.0%} in the last {RECENT} months" if a["change_pct"] <= -0.03
-         else "Monthly spend is steady")
-    card(fig, 0.018, Y2, W, H, t, f"Total cost per month. The latest {RECENT} months are compared with the average before them")
+    card(fig, 0.018, Y2, W, H, head["Monthly trend"], f"Total cost per month. The latest {RECENT} months are compared with the average before them")
     ax = axes(fig, 0.030, Y2 + 0.040, W - 0.024, H - 0.130)
     hot = [rising and i >= len(m) - RECENT for i in range(len(m))]
     ax.bar(range(len(m)), m.values, width=0.62, color=[AMBER if h else BLUE for h in hot])
@@ -267,34 +316,22 @@ def page_one(a, source):
     if up:
         d = a["Category"]
         d = d.reindex(d.abs().sort_values(ascending=False).index).head(8).sort_values(ascending=False)
-        share = d.iloc[0] / a["change"] if rising else 0
-        t = (f"{d.index[0]} explains almost all of the rise" if share >= 0.85 else f"{d.index[0]} is the largest part of the rise") \
-            if rising else "No single category is pushing costs up"
-        card(fig, X2, Y2, W, H, t, f"Change in average monthly spend by category, latest {RECENT} months against before")
+        card(fig, X2, Y2, W, H, head["What changed"], f"Change in average monthly spend by category, latest {RECENT} months against before")
         hbars(ax, d.index, d.tolist(), [money(v, True) for v in d], [rising and i == 0 for i in range(len(d))])
     else:
-        card(fig, X2, Y2, W, H, "Cost by category", "Not enough months yet to show a change")
+        card(fig, X2, Y2, W, H, head["What changed"], "Not enough months yet to show a change")
         message(ax, f"Needs at least {RECENT * 2} months of costs")
     return fig
 
 
 def page_two(a, source):
-    o, v = a["over"], a["vendors"]
-    cut = (o["Monthly Average"] - o["needed"]).sum()
-    title = ("Set project budgets to see where action is needed" if not len(a["known"]) else
-             "No project needs more budget this month" if not len(o) else
-             f"Decision needed: cut {money(cut)} a month from {count(len(o), 'project')}, or approve {money(o['over'].sum())} more"
-             if (o["needed"] > 0).all() else
-             f"Decision needed: {count(len(o), 'project')} will need {money(o['over'].sum())} more, or less scope")
-    fig = new_page(title,
+    v, head = a["vendors"], headlines(a)
+    fig = new_page(head["Page 2"],
                    "Where to act, and what each choice costs", source, 2)
     W, X2, Y, H = 0.350, 0.376, 0.037, 0.853
     top = v.head(10)
-    share = top.iloc[0] / v.sum() if v.sum() > 0 else 0
-    fair = 1 / max(len(v), 1)
-    stand_out = share >= 2 * fair and share >= 0.05
-    t = f"{short(top.index[0], 22)} takes {share:.0%} of all spend" if stand_out else "No vendor dominates spend"
-    card(fig, 0.018, Y, W, H, t, f"Cost to date, largest {len(top)} of {count(len(v), 'vendor')}")
+    stand_out = big_vendor(v)
+    card(fig, 0.018, Y, W, H, head["Vendors"], f"Cost to date, largest {len(top)} of {count(len(v), 'vendor')}")
     ax = axes(fig, 0.125, Y + 0.02, W - 0.112, H - 0.110)
     hbars(ax, top.index, top.tolist(), [money(x) for x in top], [stand_out and i == 0 for i in range(len(top))])
 
@@ -342,5 +379,5 @@ def make(out, costs, fc, review, note=""):
             fig.savefig(out / f"Executive dashboard {i}.png", dpi=130, facecolor=PAGE)
             plt.close(fig)
     (out / "powerbi").mkdir(exist_ok=True)
-    power_bi_table(a).to_csv(out / "powerbi" / "Paste into Power BI.txt", sep="\t", index=False)
+    (out / "powerbi" / "Power BI query.txt").write_text(power_bi_query(power_bi_table(a, note)), encoding="utf-8")
     return a

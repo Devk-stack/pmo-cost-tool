@@ -121,6 +121,21 @@ def test_dashboard_numbers():
     t = make_dashboard.power_bi_table(a)                             # plain sums must give the dashboard numbers
     assert (t["Budget"].sum(), t["Forecast"].sum(), t["Projects Over"].sum()) == (6000, 2400, 1)
     assert t["Earlier Months"].sum() == t["Actual to Date"].sum() == 1200
+    h = t.dropna(subset=["Headline For"]).set_index("Headline For")["Headline"]
+    assert h["Page 1"] == "The portfolio is within budget overall, but 1 project will overspend"
+    assert h["Overruns"] == "Over has the largest overrun"
+    assert h["Outlook"] == "1 project is forecast to finish over budget"
+
+
+def test_power_bi_query_keeps_awkward_names_in_place():
+    costs, fc = dash_input(6, {'A "B" | C ~ #(D)': (1000, 100, 6)})
+    t = make_dashboard.power_bi_table(make_dashboard.analyse(costs, fc, 0))
+    q = make_dashboard.power_bi_query(t)
+    data = q.split('Text.Split("', 1)[1].split('", "~")', 1)[0]
+    assert '"' not in data.replace('""', "") and "\n" not in q
+    rows = [r.split("|") for r in data.split("~")]
+    assert {len(r) for r in rows} == {len(t.columns)} and len(rows) == len(t) + 1
+    assert rows[1][0] == 'A ""B"" / C - #(#)(D)'
 
 
 @pytest.mark.parametrize("months,projects", [
