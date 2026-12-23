@@ -1,0 +1,94 @@
+"""Run with: python -m pytest test_pmo_tool.py"""
+from collections import Counter
+from datetime import date, datetime
+
+import pandas as pd
+import pytest
+from openpyxl import load_workbook
+
+import make_demo_data
+import pmo_tool as t
+
+TODAY = date(2026, 12, 22)
+LOOK = {"wbs": {"W1": {"WBS Name": "n", "Category": "c", "Project": "P"}}, "company": {}, "vendor": {}, "projects": {}}
+
+
+@pytest.fixture(scope="module")
+def demo(tmp_path_factory):
+    d = tmp_path_factory.mktemp("demo")
+    planted = make_demo_data.main(d / "in", n_rows=4000)
+    rows, fc = t.run(d / "in", d / "out", TODAY)
+    return d, planted, rows, fc
+
+
+def test_finds_exactly_what_was_planted(demo):
+    _, planted, rows, _ = demo
+    count = lambda s: dict(Counter(x for r in rows if r["status"] == s for x in r["reasons"]))
+    assert len(rows) == planted["raw_rows"]
+    assert count("Removed") == planted["removed"]
+    assert count("Review") == planted["review"]
+
+
+def test_decisions_survive_reruns(demo):
+    d, _, rows, _ = demo
+    path = d / "out" / t.OUT_NAME
+    wb = load_workbook(path)
+    ws = wb["Needs review"]
+    ids = {}
+    for i in range(5, ws.max_row + 1):
+        if "Same PO in two" in ws.cell(i, 3).value and len(ids) < 2:
+            choice = "Remove" if ids else "keep"
+            ws.cell(i, 1).value = choice
+            ids[ws.cell(i, 15).value] = choice.capitalize()
+    wb.save(path)
+    for _ in range(2):
+        again, _ = t.run(d / "in", d / "out", TODAY)
+        got = {r["id"]: r["status"] for r in again if r["id"] in ids}
+        assert got == {i: {"Keep": "Clean", "Remove": "Removed"}[c] for i, c in ids.items()}
+
+
+def row(**kw):
+    return {"file": "f", "row": 2, "company": "", "doc": "", "line": "", "date": date(2026, 5, 1), "wbs": "W1",
+            "vendor": "", "po": "", "ppa": "", "amount": 10.0, "text": "", "raw_date": "", "raw_amount": "10", **kw}
+
+
+def status(*rows):
+    return [r["status"] for r in t.classify(list(rows), LOOK, {}, TODAY)]
+
+
+def test_real_costs_are_not_treated_as_duplicates():
+    assert status(row(doc="1", line="1", po="5"), row(doc="2", line="1", po="5")) == ["Clean"] * 2      # two invoices
+    assert status(row(doc="1", line="1"), row(doc="1", line="2")) == ["Clean"] * 2                      # two lines
+    assert status(row(doc="1"), row(doc="1", date=date(2025, 5, 1))) == ["Clean"] * 2                   # SAP reuses numbers
+    assert status(row(doc="1", ppa="A"), row(doc="2", ppa="A")) == ["Clean"] * 2                        # same PPA
+    assert status(row(po="5"), row(po="5", date=date(2026, 6, 1))) == ["Clean"] * 2                     # next month
+
+
+def test_duplicate_rules():
+    assert status(row(doc="1", po="5"), row(po="5")) == ["Clean", "Removed"]
+    assert status(row(po="5"), row(doc="1", po="5")) == ["Removed", "Clean"]       # file order does not matter
+    assert status(row(po="5"), row(po="5", file="g")) == ["Clean", "Review"]
+    assert status(row(doc="1", date=date(2027, 1, 1))) == ["Review"]
+
+
+@pytest.mark.parametrize("raw,want", [("1,234.50", 1234.5), ("500-", -500), ("(500)", -500), ("$ 12", 12), (7, 7),
+                                      ("1.234,50", None), ("TBC", None), (None, None), (float("nan"), None)])
+def test_amounts(raw, want):
+    assert t.amount(raw) == want
+
+
+def test_codes_and_dates():
+    assert {t.po_code(x) for x in ("PO-10045", "po 10045", "10045 ", 10045.0, "0010045")} == {"10045"}
+    assert t.code("0000700001") == t.code(700001) == "700001"
+    assert t.day("31.05.2026") == t.day("2026-05-31") == t.day(datetime(2026, 5, 31)) == date(2026, 5, 31)
+    assert t.day("03/04/2026") is None and t.day(pd.NaT) is None
+
+
+def test_clear_errors(tmp_path):
+    (tmp_path / "c").mkdir()
+    pd.DataFrame({"WBS": ["W1"], "Cost": [1]}).to_excel(tmp_path / "c" / "bad.xlsx", index=False)
+    with pytest.raises(t.InputError, match="no column for date"):
+        t.load_costs(tmp_path / "c")
+    pd.DataFrame({"WBS": ["W1", "W1"], "Project": ["A", "B"]}).to_excel(tmp_path / "w.xlsx", index=False)
+    with pytest.raises(t.InputError, match="listed twice"):
+        t.load_lookup([tmp_path / "w.xlsx"], "WBS")

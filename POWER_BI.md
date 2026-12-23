@@ -1,0 +1,88 @@
+# Power BI dashboard
+
+Do this once in Power BI Desktop (Windows). Each month after that, run the tool and click **Refresh**.
+These steps have **not yet been tested in Power BI**. Use the check numbers at the end to confirm your setup.
+
+## 1. Connect the data
+**Home > Transform data > Manage parameters > New.** Name it `FolderPath`, type Text, and enter the full path of
+`output\powerbi\`, including the last `\`.
+
+Then **New source > Blank query > Advanced editor** twice, once for each query.
+
+Name this one `clean_costs`:
+```
+let
+    Source = Csv.Document(File.Contents(FolderPath & "clean_costs.csv"), [Delimiter=",", Encoding=65001, QuoteStyle=QuoteStyle.Csv]),
+    Headers = Table.PromoteHeaders(Source, [PromoteAllScalars=true]),
+    Typed = Table.TransformColumnTypes(Headers, {{"Date", type date}, {"Amount", type number}}, "en-US")
+in
+    Typed
+```
+
+Name this one `forecast`:
+```
+let
+    Source = Csv.Document(File.Contents(FolderPath & "forecast.csv"), [Delimiter=",", Encoding=65001, QuoteStyle=QuoteStyle.Csv]),
+    Headers = Table.PromoteHeaders(Source, [PromoteAllScalars=true]),
+    Blanks = Table.ReplaceValue(Headers, "", null, Replacer.ReplaceValue, Table.ColumnNames(Headers)),
+    Typed = Table.TransformColumnTypes(Blanks, {{"Budget", type number}, {"End Date", type date},
+        {"Actual to Date", type number}, {"Monthly Average", type number}, {"Months Left", Int64.Type},
+        {"Adjustment", type number}, {"Forecast at Completion", type number}, {"Under / (Over) Budget", type number}}, "en-US")
+in
+    Typed
+```
+Click **Close & Apply**.
+
+## 2. Add dates and relationships
+**Modeling > New table:**
+```
+Dates = ADDCOLUMNS(
+    CALENDAR(DATE(YEAR(MIN(clean_costs[Date])), 1, 1), DATE(YEAR(MAX(clean_costs[Date])), 12, 31)),
+    "Month", FORMAT([Date], "mmm yyyy"),
+    "Month Sort", YEAR([Date]) * 100 + MONTH([Date]))
+```
+Select `Month`, then **Sort by column > Month Sort**. In Model view, connect:
+- `forecast[Project]` (one) to `clean_costs[Project]` (many)
+- `Dates[Date]` (one) to `clean_costs[Date]` (many)
+
+## 3. Add measures
+**Modeling > New measure**, one at a time:
+```
+Actual Cost = SUM(clean_costs[Amount])
+```
+```
+Total Budget = SUM(forecast[Budget])
+```
+```
+Total Forecast = SUM(forecast[Forecast at Completion])
+```
+```
+Budget Variance = SUM(forecast[Under / (Over) Budget])
+```
+```
+Projects Over Budget = COUNTROWS(FILTER(forecast, forecast[Under / (Over) Budget] < 0)) + 0
+```
+
+## 4. Build two pages
+**Page 1: Portfolio**
+- Cards: Total Budget, Actual Cost, Total Forecast, Projects Over Budget
+- Clustered column chart: `forecast[Project]` with Total Budget and Total Forecast
+- Table: Project, End Date, Total Budget, Total Forecast, Budget Variance (red when below 0)
+
+**Page 2: Cost detail**
+- Slicers: `forecast[Project]`, `clean_costs[Category]`
+- Column chart: `Dates[Month]` with Actual Cost
+- Bar chart: `clean_costs[Category]` with Actual Cost
+- Table: Vendor Name with Actual Cost, largest first
+
+Keep budget and forecast off page 2. They exist only per project, so category and month filters do not change them.
+
+## 5. Check it
+With the made-up data, page 1 should show:
+
+| Total Budget | Actual Cost | Total Forecast | Projects Over Budget |
+|---|---|---|---|
+| 387,000,000 | 255,631,815 | 409,759,539 | 3 |
+
+With real data, these should match the Summary sheet in `PMO report.xlsx`.
+Rows still waiting for review are not included in either.

@@ -1,0 +1,12 @@
+# Cost data and reports never go to Git
+/input/
+/output/
+*.xlsx
+*.xls
+*.csv
+*.pbix
+
+.DS_Store
+__pycache__/
+.pytest_cache/
+.venv/
