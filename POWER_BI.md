@@ -1,6 +1,7 @@
 # Power BI dashboard
 
-Do this once in Power BI Desktop (Windows). Each month after that, run the tool and click **Refresh**.
+`output/powerbi/PMO dashboard data.xlsx` is a small file with the same totals, made for the Power BI website (works on a Mac).
+The steps below are for the full data in Power BI Desktop (Windows). Do them once. Each month after that, run the tool and click **Refresh**.
 These steps have **not yet been tested in Power BI**. Use the check numbers at the end to confirm your setup.
 
 ## 1. Connect the data
@@ -82,7 +83,7 @@ With the made-up data, page 1 should show:
 
 | Total Budget | Actual Cost | Total Forecast | Projects Over Budget |
 |---|---|---|---|
-| 387,000,000 | 255,631,815 | 409,759,539 | 3 |
+| 426,000,000 | 264,717,119 | 447,543,653 | 3 |
 
 With real data, these should match the Summary sheet in `PMO report.xlsx`.
 Rows still waiting for review are not included in either.

@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 from openpyxl import load_workbook
 
+import make_dashboard
 import make_demo_data
 import pmo_tool as t
 
@@ -97,6 +98,38 @@ def test_codes_and_dates():
     assert t.code("0000700001") == t.code(700001) == "700001"
     assert t.day("31.05.2026") == t.day("2026-05-31") == t.day(datetime(2026, 5, 31)) == date(2026, 5, 31)
     assert t.day("03/04/2026") is None and t.day(pd.NaT) is None
+
+
+def dash_input(months, projects):
+    """projects: name -> (budget, monthly spend, months left)"""
+    costs = pd.DataFrame([{"Month": pd.Timestamp(2026, m, 1), "Category": "Construction", "Vendor Name": "V", "Amount": s}
+                          for m in range(1, months + 1) for _, s, _ in projects.values()])
+    fc = pd.DataFrame([{"Project": p, "Budget": b, "End Date": None, "Actual to Date": s * months, "Monthly Average": s,
+                        "Months Left": left, "Adjustment": 0, "Forecast at Completion": s * (months + left),
+                        "Under / (Over) Budget": None if b is None else b - s * (months + left)}
+                       for p, (b, s, left) in projects.items()])
+    return costs, fc.astype({"Budget": float, "Under / (Over) Budget": float})
+
+
+def test_dashboard_numbers():
+    costs, fc = dash_input(6, {"Over": (1000, 100, 6), "Fine": (5000, 100, 6)})
+    a = make_dashboard.analyse(costs, fc, 0)
+    assert a["over"]["Project"].tolist() == ["Over"]
+    assert a["over"]["over"].iloc[0] == 200                          # 1,200 forecast against 1,000
+    assert a["over"]["needed"].iloc[0] == pytest.approx(400 / 6)     # 400 left over 6 months
+    assert a["change"] == 0
+
+
+@pytest.mark.parametrize("months,projects", [
+    (1, {"One month": (1000, 100, 6)}),
+    (6, {"No budget": (None, 100, 6)}),
+    (6, {"All fine": (9000, 100, 6)}),
+    (6, {"Finished but over": (100, 100, 0), "Budget used up": (300, 100, 4)}),
+    (12, {f"A project with a very long name number {i}": (1000, 100 + i, 6) for i in range(25)}),
+])
+def test_dashboard_draws_unusual_data(tmp_path, months, projects):
+    make_dashboard.make(tmp_path, *dash_input(months, projects), 0)
+    assert (tmp_path / "Executive dashboard.pdf").stat().st_size > 5000
 
 
 def test_clear_errors(tmp_path):

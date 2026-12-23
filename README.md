@@ -2,6 +2,13 @@
 
 Combines cost files, removes duplicates, adds lookup details, forecasts each project, and prepares files for Power BI.
 
+## Executive dashboard
+Every run also writes `output/Executive dashboard.pdf`, a two-page summary for leadership. Headlines and decisions are
+worked out from the data. These pages use **made-up data**:
+
+![Executive summary](docs/dashboard_1.png)
+![Decisions](docs/dashboard_2.png)
+
 ## Set up
 Needs Python 3.10 or newer.
 ```bash
@@ -49,7 +56,7 @@ Actual to date + average of the last 3 months x months left + adjustment.
 The latest month in the data is treated as complete.
 
 ## Size and speed
-Tested with 700,444 made-up rows (7 lakh): about 27 seconds and 1.3 GB of memory on an 8 GB Mac.
+Tested with 700,444 made-up rows (7 lakh): about 33 seconds and 1.3 GB of memory on an 8 GB Mac.
 The report stays small because it holds monthly totals. Every clean row is in `output/powerbi/clean_costs.csv`,
 and every removed row is in `output/Removed rows.csv`.
 

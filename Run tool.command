@@ -7,4 +7,4 @@ if [ ! -x .venv/bin/python ]; then
   echo "First run: setting up..."
   "$PY" -m venv .venv && .venv/bin/python -m pip install -q -r requirements.txt || { rm -rf .venv; echo "Setup failed."; exit 1; }
 fi
-.venv/bin/python pmo_tool.py && open "output/PMO report.xlsx"
+.venv/bin/python pmo_tool.py && open "output/PMO report.xlsx" "output/Executive dashboard.pdf"

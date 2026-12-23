@@ -23,6 +23,9 @@ from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
+from openpyxl.worksheet.table import Table, TableStyleInfo
+
+import make_dashboard
 
 AVERAGE_MONTHS = 3          # the forecast uses the average of this many latest months
 OUT_NAME = "PMO report.xlsx"
@@ -549,6 +552,28 @@ def write_csvs(out, df, fc):
     pd.DataFrame(fc).to_csv(folder / "forecast.csv", index=False, encoding="utf-8-sig")
 
 
+def write_dashboards(out, df, fc, demo):
+    """The PDF dashboard, and one small workbook with the same data for Power BI."""
+    clean = df[df["status"] == "Clean"]
+    costs = clean.assign(Month=clean["date"].dt.to_period("M").dt.to_timestamp(),
+                         vendor_name=clean["vendor_name"].replace("", "(No vendor)"))
+    costs = costs.groupby(["Month", "project", "category", "vendor_name"], as_index=False)["amount"].sum().round(2)
+    costs.columns = ["Month", "Project", "Category", "Vendor Name", "Amount"]
+    table_fc = pd.DataFrame(fc)
+    with pd.ExcelWriter(out / "powerbi" / "PMO dashboard data.xlsx", engine="openpyxl", date_format="yyyy-mm-dd",
+                        datetime_format="yyyy-mm-dd") as xw:
+        for name, part in (("Costs", costs), ("Forecast", table_fc)):
+            part.to_excel(xw, sheet_name=name, index=False)
+            ws = xw.sheets[name]
+            t = Table(displayName=name, ref=ws.dimensions)
+            t.tableStyleInfo = TableStyleInfo(name="TableStyleLight1", showRowStripes=True)
+            ws.add_table(t)
+    review = df.loc[df["status"] == "Review", "amount"].sum()
+    for c in ("Budget", "Under / (Over) Budget"):
+        table_fc[c] = pd.to_numeric(table_fc[c])
+    return make_dashboard.make(out, costs, table_fc, review, " All data is made up." if demo else "")
+
+
 def run(inp, out, today=None):
     inp, out = Path(inp), Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -563,6 +588,7 @@ def run(inp, out, today=None):
     latest, fc = forecast(clean, look["projects"])
     write_report(out / OUT_NAME, df, latest, fc)
     write_csvs(out, df, fc)
+    write_dashboards(out, df, fc, demo=(inp / "planted.json").exists())
     return df, fc
 
 
