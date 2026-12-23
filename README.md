@@ -1,10 +1,24 @@
 # PMO cost tool
+### Turns SAP and department cost exports into a forecast and an executive dashboard
 
-Combines cost files, removes duplicates, adds lookup details, forecasts each project, and prepares files for Power BI.
+> **Portfolio project. All data shown is made up.** Built with **Python (pandas), Excel and Power BI**.
+>
+> **See the dashboard:** [full PDF](docs/PMO_Executive_Dashboard.pdf) · [page images](#executive-dashboard)
+
+## Executive summary
+**The demo portfolio is heading $21.5M (5%) over its $426.0M budget, driven by 3 of 6 projects.**
+
+1. **Two projects drive most of the overrun.** Demo Solar Valley is heading $14.1M over budget and Demo Wind Coast $12.7M.
+2. **Spending is speeding up.** Monthly spend is up 14% in the last 3 months, and construction explains almost all of it.
+3. **There is a clear decision to make.** Cut $3.4M a month from 3 projects, or approve $30.6M more.
+
+**What the tool does:** combines the monthly cost files, removes duplicates, adds lookup details, forecasts each project,
+and prepares the report, the PDF and the Power BI data. Rows it is unsure about go to a person to review.
+In a test with 700,444 made-up rows, one run took about 33 seconds.
 
 ## Executive dashboard
-Every run also writes `output/Executive dashboard.pdf`, a two-page summary for leadership. Headlines and decisions are
-worked out from the data. Amber marks what needs attention. These pages use **made-up data**:
+Every run writes `output/Executive dashboard.pdf`, a two-page summary for leadership. The headlines and decisions are
+worked out from the data, in the PDF and in Power BI. Amber marks what needs attention.
 
 ![Executive summary](docs/dashboard_1.png)
 ![Decisions](docs/dashboard_2.png)
