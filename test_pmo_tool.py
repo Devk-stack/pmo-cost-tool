@@ -1,4 +1,5 @@
 """Run with: python -m pytest test_pmo_tool.py"""
+import shutil
 from collections import Counter
 from datetime import date, datetime
 
@@ -23,15 +24,16 @@ def demo(tmp_path_factory):
 
 def test_finds_exactly_what_was_planted(demo):
     _, planted, rows, _ = demo
-    count = lambda s: dict(Counter(x for r in rows if r["status"] == s for x in r["reasons"]))
+    count = lambda s: dict(Counter(rows.loc[rows["status"] == s, "reasons"]))
     assert len(rows) == planted["raw_rows"]
     assert count("Removed") == planted["removed"]
     assert count("Review") == planted["review"]
 
 
-def test_decisions_survive_reruns(demo):
+def test_decisions_survive_reruns(demo, tmp_path):
     d, _, rows, _ = demo
-    path = d / "out" / t.OUT_NAME
+    path = tmp_path / t.OUT_NAME
+    shutil.copy(d / "out" / t.OUT_NAME, path)
     wb = load_workbook(path)
     ws = wb["Needs review"]
     ids = {}
@@ -42,8 +44,8 @@ def test_decisions_survive_reruns(demo):
             ids[ws.cell(i, 15).value] = choice.capitalize()
     wb.save(path)
     for _ in range(2):
-        again, _ = t.run(d / "in", d / "out", TODAY)
-        got = {r["id"]: r["status"] for r in again if r["id"] in ids}
+        again, _ = t.run(d / "in", tmp_path, TODAY)
+        got = {i: s for i, s in zip(again["id"], again["status"]) if i in ids}
         assert got == {i: {"Keep": "Clean", "Remove": "Removed"}[c] for i, c in ids.items()}
 
 
@@ -53,7 +55,9 @@ def row(**kw):
 
 
 def status(*rows):
-    return [r["status"] for r in t.classify(list(rows), LOOK, {}, TODAY)]
+    df = pd.DataFrame(rows)
+    df["date"] = pd.to_datetime(df["date"])
+    return t.classify(df, LOOK, {}, TODAY)["status"].tolist()
 
 
 def test_real_costs_are_not_treated_as_duplicates():
@@ -62,6 +66,17 @@ def test_real_costs_are_not_treated_as_duplicates():
     assert status(row(doc="1"), row(doc="1", date=date(2025, 5, 1))) == ["Clean"] * 2                   # SAP reuses numbers
     assert status(row(doc="1", ppa="A"), row(doc="2", ppa="A")) == ["Clean"] * 2                        # same PPA
     assert status(row(po="5"), row(po="5", date=date(2026, 6, 1))) == ["Clean"] * 2                     # next month
+
+
+def test_nothing_is_lost_and_totals_agree(demo):
+    d, _, df, fc = demo
+    clean = pd.read_csv(d / "out" / "powerbi" / "clean_costs.csv", low_memory=False)
+    ws = load_workbook(d / "out" / t.OUT_NAME)["Monthly costs"]
+    total = df.loc[df["status"] == "Clean", "amount"].sum()
+    assert len(clean) == (df["status"] == "Clean").sum()
+    assert clean["Amount"].sum() == pytest.approx(total)
+    assert sum(r[3] for r in ws.iter_rows(min_row=5, values_only=True)) == pytest.approx(total, abs=1)
+    assert sum(p["Actual to Date"] for p in fc) == pytest.approx(total, abs=1)
 
 
 def test_duplicate_rules():

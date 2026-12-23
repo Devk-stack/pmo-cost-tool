@@ -5,16 +5,16 @@ Combines cost files, removes duplicates, adds lookup details, forecasts each pro
 ## Set up
 Needs Python 3.10 or newer.
 ```bash
-python3 -m pip install -r requirements.txt
+python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt
 ```
 ```bash
-python3 make_demo_data.py
+.venv/bin/python make_demo_data.py
 ```
 ```bash
-python3 pmo_tool.py
+.venv/bin/python pmo_tool.py
 ```
 The second command fills `input/` with **made-up** data to try the tool on. The third writes `output/PMO report.xlsx`.
-On a Mac you can double-click `Run tool.command` instead of the third.
+On a Mac you can double-click `Run tool.command` instead of the first and third.
 
 `input/`, `output/` and all spreadsheets are ignored by Git, so cost data is not uploaded with the code. Keep it that way.
 
@@ -48,10 +48,19 @@ Rows waiting for review are **not** in the totals. Summary shows how many there 
 Actual to date + average of the last 3 months x months left + adjustment.
 The latest month in the data is treated as complete.
 
+## Size and speed
+Tested with 700,444 made-up rows (7 lakh): about 27 seconds and 1.3 GB of memory on an 8 GB Mac.
+The report stays small because it holds monthly totals. Every clean row is in `output/powerbi/clean_costs.csv`,
+and every removed row is in `output/Removed rows.csv`.
+
+One Excel sheet holds at most 1,048,576 rows. Split larger exports into several files in `input/costs/`.
+Only the first sheet of each file is read.
+
 ## Limits
+- Needs review and Removed list at most 20,000 rows each in the report. Summary always counts all of them.
 - One currency at a time.
 - Dates such as 03/04/2026 stored as text go to review, because the order of day and month is unclear.
 - Changes made to other sheets in the report are lost on the next run. Only Needs review decisions are kept.
 
 `make_demo_data.py` recreates the made-up files and overwrites files with the same names. Do not run it on real inputs.
-Tests: `python -m pytest test_pmo_tool.py`
+Tests: `.venv/bin/python -m pytest test_pmo_tool.py`
