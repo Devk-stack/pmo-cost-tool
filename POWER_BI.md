@@ -1,10 +1,29 @@
 # Power BI dashboard
 
-`output/powerbi/PMO dashboard data.xlsx` is a small file with the same totals, made for the Power BI website (works on a Mac).
-The steps below are for the full data in Power BI Desktop (Windows). Do them once. Each month after that, run the tool and click **Refresh**.
-These steps have **not yet been tested in Power BI**. Use the check numbers at the end to confirm your setup.
+There are two ways to use Power BI. Pick one:
 
-## 1. Connect the data
+| | Power BI website (Mac or Windows) | Power BI Desktop (Windows) |
+|---|---|---|
+| Data | One small table with the dashboard totals | All the cost rows |
+| Each month | Replace the table and retype the headlines | Run the tool and click **Refresh** |
+| Status | Built with made-up data; numbers match the PDF | Steps not tested yet |
+
+## Power BI website
+The report **PMO Executive Dashboard** uses the semantic model **PMO Costs**. It has the same two pages as the PDF.
+Amber means over budget or needs attention. Blue means normal.
+
+`output/powerbi/Paste into Power BI.txt` holds the totals for the model's one table, `PMO_Pivot_Data`. Each month, after running the tool:
+1. Replace the table's data with the new file. The model has no link to the file, so **it does not update by itself**.
+2. Update the headlines, chart titles and page footer. They are typed text and **do not change with the data**. Copy them from the new PDF.
+3. Compare the six numbers on page 1 with the PDF.
+
+`output/powerbi/PMO dashboard data.xlsx` is a second small file with the totals, for building your own charts.
+
+## Power BI Desktop
+The steps below are for the full data. Do them once.
+They have **not yet been tested in Power BI**. Use the check numbers at the end to confirm your setup.
+
+### 1. Connect the data
 **Home > Transform data > Manage parameters > New.** Name it `FolderPath`, type Text, and enter the full path of
 `output\powerbi\`, including the last `\`.
 
@@ -34,7 +53,7 @@ in
 ```
 Click **Close & Apply**.
 
-## 2. Add dates and relationships
+### 2. Add dates and relationships
 **Modeling > New table:**
 ```
 Dates = ADDCOLUMNS(
@@ -46,7 +65,7 @@ Select `Month`, then **Sort by column > Month Sort**. In Model view, connect:
 - `forecast[Project]` (one) to `clean_costs[Project]` (many)
 - `Dates[Date]` (one) to `clean_costs[Date]` (many)
 
-## 3. Add measures
+### 3. Add measures
 **Modeling > New measure**, one at a time:
 ```
 Actual Cost = SUM(clean_costs[Amount])
@@ -64,11 +83,11 @@ Budget Variance = SUM(forecast[Under / (Over) Budget])
 Projects Over Budget = COUNTROWS(FILTER(forecast, forecast[Under / (Over) Budget] < 0)) + 0
 ```
 
-## 4. Build two pages
+### 4. Build two pages
 **Page 1: Portfolio**
 - Cards: Total Budget, Actual Cost, Total Forecast, Projects Over Budget
 - Clustered column chart: `forecast[Project]` with Total Budget and Total Forecast
-- Table: Project, End Date, Total Budget, Total Forecast, Budget Variance (red when below 0)
+- Table: Project, End Date, Total Budget, Total Forecast, Budget Variance (amber when below 0)
 
 **Page 2: Cost detail**
 - Slicers: `forecast[Project]`, `clean_costs[Category]`
@@ -78,7 +97,7 @@ Projects Over Budget = COUNTROWS(FILTER(forecast, forecast[Under / (Over) Budget
 
 Keep budget and forecast off page 2. They exist only per project, so category and month filters do not change them.
 
-## 5. Check it
+### 5. Check it
 With the made-up data, page 1 should show:
 
 | Total Budget | Actual Cost | Total Forecast | Projects Over Budget |

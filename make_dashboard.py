@@ -1,6 +1,6 @@
 """Two-page executive dashboard (PDF and PNG) from the tool's output.
 
-Style: headline states the finding, grey bars, one red accent, direct labels.
+Style: headline states the finding, blue bars, one amber accent, direct labels.
 Every headline is worked out from the data, so it stays true when the data changes.
 pmo_tool.py runs this after every update.
 """
@@ -15,7 +15,9 @@ from matplotlib.patches import FancyBboxPatch
 
 CURRENCY = "$"
 RECENT = 3          # compare the latest 3 months with the months before
-GREY, RED, INK, MUTED, LINE, PAGE = "#B8BCC2", "#C8102E", "#1F2328", "#6B7280", "#E3E5E8", "#F7F7F8"
+# Amber = over budget or needs attention, blue = normal. AMBER_TEXT is darker so words stay readable on white.
+BLUE, AMBER, AMBER_TEXT = "#2A6FB0", "#D98200", "#9A5B00"
+INK, MUTED, LINE, PAGE = "#1F2328", "#6B7280", "#E3E5E8", "#F7F7F8"
 plt.rcParams.update({"font.family": ["Arial", "DejaVu Sans"], "pdf.fonttype": 42, "text.parse_math": False})
 
 
@@ -74,6 +76,67 @@ def analyse(costs, fc, review):
     return a
 
 
+def decisions(a):
+    """[(what to decide, why)], most important first."""
+    o = a["over"]
+    acts = []
+    for r in o.head(3).to_dict("records"):
+        if r["Months Left"] > 0 and r["needed"] > 0:
+            acts.append((f"{r['Project']}: hold spend to {money(r['needed'])} a month, or approve {money(r['over'])} more",
+                         f"Now running at {money(r['Monthly Average'])} a month with {count(int(r['Months Left']), 'month')} left"))
+        else:
+            acts.append((f"{r['Project']}: approve {money(r['over'])} more, or cut scope",
+                         "The budget is already used up" if r["Months Left"] > 0 else "The end date has been reached"))
+    if a["change"] is not None and a.get("change_pct") is not None and a["change_pct"] >= 0.03:
+        cat, ven = a["Category"], a["Vendor Name"]
+        acts.append((f"Review {cat.index[0]} spending, starting with {ven.index[0]}",
+                     f"{cat.index[0]} is up {money(cat.iloc[0])} a month; {ven.index[0]} is up {money(ven.iloc[0])} a month"))
+    if a["no_budget"]:
+        acts.append((f"Set budgets for {names([short(p) for p in a['no_budget'][:2]])}", "These projects cannot be tracked without one"))
+    if not acts:
+        acts = [("No decisions needed this month", "Every project is forecast within budget")]
+    return acts[:4]
+
+
+def power_bi_table(a):
+    """One small table to paste into the Power BI website. Each row fills only the columns of one chart, so simple
+    sums give the dashboard numbers. Amber and blue bars are separate columns."""
+    rows, rising = [], a["change"] is not None and (a.get("change_pct") or 0) >= 0.03
+    for r in a["fc"].sort_values("over", ascending=False, na_position="last").to_dict("records"):
+        has = pd.notna(r["over"])
+        rows.append({"Project": r["Project"], "Budget": r["Budget"], "Actual to Date": r["Actual to Date"],
+                     "Forecast": r["Forecast at Completion"], "Variance": r["over"],
+                     "Over Budget": r["over"] if has and r["over"] > 0 else None,
+                     "Under Budget": r["over"] if has and r["over"] <= 0 else None,
+                     "Projects Over": int(has and r["over"] > 0),
+                     "End Date": "" if pd.isna(r["End Date"]) else f"{pd.Timestamp(r['End Date']):%b %Y}"})
+    for i, r in a["over"].iterrows():
+        if r["Months Left"] > 0:
+            rows.append({"Project": r["Project"], "Spend Now": r["Monthly Average"], "Spend Limit": r["needed"]})
+    m = a["monthly"].tail(18)
+    for i, (d, v) in enumerate(m.items()):
+        late = rising and i >= len(m) - RECENT
+        rows.append({"Month": f"{d:%b %Y}", "Month No": i + 1, "Latest Months" if late else "Earlier Months": v})
+    if a["change"] is not None:
+        for i, (c, v) in enumerate(a["Category"].items()):
+            rows.append({"Category": c, "Main Rise" if rising and i == 0 else "Other Change": v})
+    v = a["vendors"]
+    big = len(v) and v.sum() > 0 and v.iloc[0] / v.sum() >= max(2 / len(v), 0.05)
+    for i, (n, x) in enumerate(v.head(10).items()):
+        rows.append({"Vendor": n, "Top Vendor" if big and i == 0 else "Other Vendors": x})
+    for i, (head, why) in enumerate(decisions(a), 1):
+        rows.append({"Decision No": i, "Decision": head, "Why": why})
+    rows[0]["Awaiting Review"] = a["review"]
+    cols = ["Project", "Budget", "Actual to Date", "Forecast", "Variance", "Over Budget", "Under Budget", "Projects Over",
+            "End Date", "Awaiting Review", "Spend Now", "Spend Limit", "Month", "Month No", "Earlier Months",
+            "Latest Months", "Category", "Main Rise", "Other Change", "Vendor", "Top Vendor", "Other Vendors",
+            "Decision No", "Decision", "Why"]
+    t = pd.DataFrame(rows).reindex(columns=cols)
+    for c in t.select_dtypes("number"):
+        t[c] = t[c].round().astype("Int64")
+    return t
+
+
 # ---------- drawing ----------
 def new_page(title, sub, source, page):
     fig = plt.figure(figsize=(19.2, 10.8), facecolor=PAGE)
@@ -100,10 +163,10 @@ def axes(fig, x, y, w, h):
     return ax
 
 
-def hbars(ax, labels, values, texts, red, room=0.17):
+def hbars(ax, labels, values, texts, hot, room=0.17):
     """Horizontal bars with labels, first item on top. room = space for the labels, as a share of the width."""
     y = range(len(values))[::-1]
-    ax.barh(list(y), values, height=0.56, color=[RED if r else GREY for r in red])
+    ax.barh(list(y), values, height=0.56, color=[AMBER if h else BLUE for h in hot])
     lo, hi = min(0, *values), max(0, *values)
     span = (hi - lo) or 1
     for i, v, t in zip(y, values, texts):
@@ -143,11 +206,11 @@ def page_one(a, source):
             ("Projects Over Budget", f"{n_over} of {n}", n_over > 0),
             ("Costs Awaiting Review", money(a["review"]), False)]
     w = (0.964 - 5 * 0.008) / 6
-    for i, (label, value, red) in enumerate(kpis):
+    for i, (label, value, hot) in enumerate(kpis):
         x = 0.018 + i * (w + 0.008)
         card(fig, x, 0.795, w, 0.095)
         fig.text(x + 0.010, 0.866, label, fontsize=12.5, color=MUTED, va="center")
-        fig.text(x + 0.010, 0.826, value, fontsize=24, fontweight="bold", color=RED if red else INK, va="center")
+        fig.text(x + 0.010, 0.826, value, fontsize=24, fontweight="bold", color=AMBER_TEXT if hot else INK, va="center")
 
     W, H, X2, Y1, Y2 = 0.478, 0.368, 0.504, 0.415, 0.037
     # 1 variance
@@ -155,7 +218,7 @@ def page_one(a, source):
     top = d[d["over"] > 0]
     t = (f"{names(short(p, 22) for p in top['Project'].head(2))} {'has' if len(top) == 1 else 'have'} the largest overrun{'s' if len(top) > 1 else ''}"
          if len(top) else "No project is forecast over budget" if len(d) else "No budgets to compare with yet")
-    card(fig, 0.018, Y1, W, H, t, "Forecast at completion against budget. Red = over budget")
+    card(fig, 0.018, Y1, W, H, t, "Forecast at completion against budget. Amber = over budget")
     ax = axes(fig, 0.150, Y1 + 0.015, 0.335, H - 0.100)
     if len(d):
         hbars(ax, d["Project"], d["over"].tolist(),
@@ -167,14 +230,14 @@ def page_one(a, source):
     o = a["over"][a["over"]["Months Left"] > 0].head(5)
     card(fig, X2, Y1, W, H, "To finish on budget, monthly spend has to fall now" if len(o) else
          "No spending cuts are needed to finish on budget" if n else "Spending limits need a budget first",
-         "Average monthly spend: latest 3 months (red) against the most that still fits the budget (grey)")
+         "Average monthly spend: latest 3 months (amber) against the most that still fits the budget (blue)")
     ax = axes(fig, X2 + 0.132, Y1 + 0.015, 0.335, H - 0.100)
     if len(o):
         hi = max(o["Monthly Average"].max(), o["needed"].max(), 1)
         for i, r in zip(range(len(o))[::-1], o.itertuples()):
             now, need = o.loc[r.Index, "Monthly Average"], r.needed
-            ax.barh(i + 0.18, now, height=0.32, color=RED)
-            ax.barh(i - 0.18, need, height=0.32, color=GREY)
+            ax.barh(i + 0.18, now, height=0.32, color=AMBER)
+            ax.barh(i - 0.18, need, height=0.32, color=BLUE)
             ax.text(now + hi * .012, i + .18, money(now), va="center", fontsize=12.5, color=INK)
             cut = f"  ({need / now - 1:+.0%})" if now > 0 else ""
             ax.text(need + hi * .012, i - .18, money(need) + cut, va="center", fontsize=12.5, color=INK)
@@ -191,8 +254,8 @@ def page_one(a, source):
          else "Monthly spend is steady")
     card(fig, 0.018, Y2, W, H, t, f"Total cost per month. The latest {RECENT} months are compared with the average before them")
     ax = axes(fig, 0.030, Y2 + 0.040, W - 0.024, H - 0.130)
-    red = [rising and i >= len(m) - RECENT for i in range(len(m))]
-    ax.bar(range(len(m)), m.values, width=0.62, color=[RED if r else GREY for r in red])
+    hot = [rising and i >= len(m) - RECENT for i in range(len(m))]
+    ax.bar(range(len(m)), m.values, width=0.62, color=[AMBER if h else BLUE for h in hot])
     hi = max(m.max(), 1)
     for i, v in enumerate(m.values):
         ax.text(i, max(v, 0) + hi * .02, money(v), ha="center", fontsize=11.5 if len(m) <= 12 else 9, color=INK)
@@ -236,7 +299,7 @@ def page_two(a, source):
     hbars(ax, top.index, top.tolist(), [money(x) for x in top], [stand_out and i == 0 for i in range(len(top))])
 
     w = 0.982 - X2
-    card(fig, X2, 0.440, w, 0.450, "Project outlook", "Largest overrun first. Red = over budget")
+    card(fig, X2, 0.440, w, 0.450, "Project outlook", "Largest overrun first. Amber = over budget")
     cols = [("Project", 0.012, "left"), ("Budget", .235, "right"), ("Actual", .315, "right"), ("Forecast", .400, "right"),
             ("Over / (under)", .497, "right"), ("End date", .590, "right")]
     d = a["fc"].sort_values("over", ascending=False, na_position="last").head(9)
@@ -254,29 +317,14 @@ def page_two(a, source):
                 "–" if pd.isna(r["End Date"]) else f"{pd.Timestamp(r['End Date']):%b %Y}"]
         for (name, dx, ha), val in zip(cols, vals):
             hot = name == "Over / (under)" and not pd.isna(over) and over > 0
-            fig.text(X2 + dx, y, val, fontsize=13.5, ha=ha, va="center", color=RED if hot else INK,
+            fig.text(X2 + dx, y, val, fontsize=13.5, ha=ha, va="center", color=AMBER_TEXT if hot else INK,
                      fontweight="bold" if hot or name == "Project" else "normal")
 
     card(fig, X2, Y, w, 0.388, "Decisions", "Worked out from the forecast. Confirm causes with project leads first")
-    acts = []
-    for r in o.head(3).to_dict("records"):
-        if r["Months Left"] > 0 and r["needed"] > 0:
-            acts.append((f"{r['Project']}: hold spend to {money(r['needed'])} a month, or approve {money(r['over'])} more",
-                         f"Now running at {money(r['Monthly Average'])} a month with {count(int(r['Months Left']), 'month')} left"))
-        else:
-            acts.append((f"{r['Project']}: approve {money(r['over'])} more, or cut scope",
-                         "The budget is already used up" if r["Months Left"] > 0 else "The end date has been reached"))
-    if a["change"] is not None and a.get("change_pct") is not None and a["change_pct"] >= 0.03:
-        cat, ven = a["Category"], a["Vendor Name"]
-        acts.append((f"Review {cat.index[0]} spending, starting with {ven.index[0]}",
-                     f"{cat.index[0]} is up {money(cat.iloc[0])} a month; {ven.index[0]} is up {money(ven.iloc[0])} a month"))
-    if a["no_budget"]:
-        acts.append((f"Set budgets for {names([short(p) for p in a['no_budget'][:2]])}", "These projects cannot be tracked without one"))
-    if not acts:
-        acts = [("No decisions needed this month", "Every project is forecast within budget")]
+    acts = decisions(a)
     for i, (head, why) in enumerate(acts[:4]):
         y = 0.330 - i * 0.072
-        fig.text(X2 + .022, y - .010, str(i + 1), fontsize=20, fontweight="bold", color=RED, ha="center", va="center")
+        fig.text(X2 + .022, y - .010, str(i + 1), fontsize=20, fontweight="bold", color=AMBER_TEXT, ha="center", va="center")
         fig.text(X2 + .042, y, head, fontsize=14.5, fontweight="bold", color=INK, va="center")
         fig.text(X2 + .042, y - .026, why, fontsize=12.5, color=MUTED, va="center")
     return fig
@@ -293,4 +341,6 @@ def make(out, costs, fc, review, note=""):
             pdf.savefig(fig, facecolor=PAGE)
             fig.savefig(out / f"Executive dashboard {i}.png", dpi=130, facecolor=PAGE)
             plt.close(fig)
+    (out / "powerbi").mkdir(exist_ok=True)
+    power_bi_table(a).to_csv(out / "powerbi" / "Paste into Power BI.txt", sep="\t", index=False)
     return a

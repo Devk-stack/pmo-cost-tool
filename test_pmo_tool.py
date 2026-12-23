@@ -118,6 +118,9 @@ def test_dashboard_numbers():
     assert a["over"]["over"].iloc[0] == 200                          # 1,200 forecast against 1,000
     assert a["over"]["needed"].iloc[0] == pytest.approx(400 / 6)     # 400 left over 6 months
     assert a["change"] == 0
+    t = make_dashboard.power_bi_table(a)                             # plain sums must give the dashboard numbers
+    assert (t["Budget"].sum(), t["Forecast"].sum(), t["Projects Over"].sum()) == (6000, 2400, 1)
+    assert t["Earlier Months"].sum() == t["Actual to Date"].sum() == 1200
 
 
 @pytest.mark.parametrize("months,projects", [

@@ -4,7 +4,7 @@ Combines cost files, removes duplicates, adds lookup details, forecasts each pro
 
 ## Executive dashboard
 Every run also writes `output/Executive dashboard.pdf`, a two-page summary for leadership. Headlines and decisions are
-worked out from the data. These pages use **made-up data**:
+worked out from the data. Amber marks what needs attention. These pages use **made-up data**:
 
 ![Executive summary](docs/dashboard_1.png)
 ![Decisions](docs/dashboard_2.png)
@@ -33,7 +33,7 @@ On a Mac you can double-click `Run tool.command` instead of the first and third.
    - **No editable Excel?** Upload `output/PMO report.xlsx` to Google Drive and open it with Google Sheets. Make your
      choices, then use File > Download > Microsoft Excel. Replace `output/PMO report.xlsx` with the download, keeping
      the same name, and run again.
-5. Refresh Power BI. Setting up the dashboard the first time is covered in [POWER_BI.md](POWER_BI.md).
+5. Update Power BI. [POWER_BI.md](POWER_BI.md) covers both the website and the Windows app.
 
 If a code is missing, add it to the lookup file instead of choosing Keep. A kept row without a known WBS lands under "(Unmapped)".
 
